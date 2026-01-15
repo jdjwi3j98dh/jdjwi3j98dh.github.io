@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Pachinko Simulator v11</title>
+    <style>
+        :root { --pachinko-red: #ff0000; --pachinko-gold: #ffd700; }
+        body { background-color: #000; color: white; font-family: 'Hiragino Kaku Gothic ProN', sans-serif; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; overflow: hidden; }
+        #machine { position: relative; width: 380px; height: 720px; background: #1a1a1a; border: 6px solid #444; border-radius: 40px; display: flex; flex-direction: column; align-items: center; box-shadow: 0 0 50px rgba(0,0,0,1); }
+        #screen { position: relative; width: 320px; height: 220px; background: #000; margin-top: 80px; border: 4px solid #333; overflow: hidden; display: flex; justify-content: center; align-items: center; }
+        
+        /* 先バレ：赤点滅 */
+        .sakibare-bg { animation: bg-flash 0.3s infinite; }
+        @keyframes bg-flash { 0% { background: #000; } 50% { background: #600; } 100% { background: #000; } }
+        
+        /* 当たり：金背景 */
+        .win-bg { background: linear-gradient(45deg, #b8860b, #ffd700, #b8860b) !important; }
+
+        .reel-container { display: flex; gap: 6px; z-index: 10; }
+        .reel { width: 85px; height: 110px; background: rgba(0,0,0,0.8); border: 2px solid #444; border-radius: 5px; display: flex; align-items: center; justify-content: center; font-size: 60px; font-weight: 900; color: white; }
+        
+        /* 駅名エリア */
+        #station-display-area { display: none; position: absolute; inset: 0; background: #000; z-index: 9999; justify-content: center; align-items: center; }
+        #station-box { width: 280px; height: 120px; border: 6px solid var(--pachinko-gold); background: #111; display: flex; justify-content: center; align-items: center; box-shadow: 0 0 30px var(--pachinko-gold); }
+        #station-text { font-size: 60px; font-weight: 900; color: #fff; text-shadow: 0 0 15px gold; }
+
+        #push-btn { width: 120px; height: 120px; background: radial-gradient(circle, #f00, #600); border-radius: 50%; border: 5px solid #ccc; cursor: pointer; margin-top: 100px; box-shadow: 0 8px 0 #400; display: flex; justify-content: center; align-items: center; font-weight: bold; color: white; -webkit-tap-highlight-color: transparent; }
+        #push-btn.flash { animation: btn-flash 0.3s infinite; }
+        @keyframes btn-flash { 0% { box-shadow: 0 0 20px #f00; } 50% { box-shadow: 0 0 50px #f00; } 100% { box-shadow: 0 0 20px #f00; } }
+        #overlay-text { position: absolute; font-size: 60px; font-weight: 900; color: #f00; text-shadow: 2px 2px 0 #fff; z-index: 100; pointer-events: none; }
+    </style>
+</head>
+<body>
+
+<div id="machine">
+    <div id="screen">
+        <div id="overlay-text"></div>
+        <div class="reel-container">
+            <div class="reel">-</div><div class="reel">-</div><div class="reel">-</div>
+        </div>
+        <div id="station-display-area"><div id="station-box"><div id="station-text">新宿</div></div></div>
+    </div>
+    <div id="push-btn" onclick="handleBtnClick()">PUSH</div>
+</div>
+
+<audio id="audio-sakibare" src="https://files.catbox.moe/apm02e.mp3" preload="auto"></audio>
+
+<script>
+    const reels = document.querySelectorAll('.reel');
+    const screen = document.getElementById('screen');
+    const pushBtn = document.getElementById('push-btn');
+    const overlayText = document.getElementById('overlay-text');
+    const stationArea = document.getElementById('station-display-area');
+    const stationText = document.getElementById('station-text');
+
+    let isLocked = false, gameState = 'IDLE', spinInterval = null;
+
+    function handleBtnClick() {
+        if (isLocked) return; 
+        if (gameState === 'STRONG_WAIT') runStationLottery();
+        else startSpin();
+    }
+
+    async function startSpin() {
+        isLocked = true;
+        gameState = 'SPINNING';
+        overlayText.innerText = "";
+        stationArea.style.display = "none";
+        screen.className = "";
+        pushBtn.classList.remove('flash');
+
+        // 1/20で当たり
+        const isHit = Math.random() < 0.05;
+        const hitType = isHit ? (Math.random() < 0.5 ? 'strong' : 'weak') : null;
+        
+        // 【修正】先バレ：当たりなら必ず鳴る、ハズレなら10%でガセ鳴り
+        const isSakibare = isHit ? true : (Math.random() < 0.1);
+
+        if (isSakibare) {
+            pushBtn.classList.add('flash');
+            screen.classList.add('sakibare-bg');
+            try { 
+                const sfx = document.getElementById('audio-sakibare');
+                sfx.currentTime = 0;
+                sfx.play(); 
+            } catch(e){}
+        }
+
+        // 回転中
+        if (spinInterval) clearInterval(spinInterval);
+        spinInterval = setInterval(() => {
+            reels.forEach(r => r.innerText = Math.floor(Math.random() * 9) + 1);
+        }, 50);
+
+        // 演出時間（先バレ時はタメを長く）
+        await new Promise(r => setTimeout(r, isSakibare ? 2500 : 800));
+        clearInterval(spinInterval);
+
+        if (isHit) {
+            const n = Math.floor(Math.random() * 9) + 1;
+            reels.forEach(r => r.innerText = n);
+            screen.classList.remove('sakibare-bg');
+            screen.classList.add('win-bg');
+            
+            setTimeout(() => {
+                if (hitType === 'strong') {
+                    gameState = 'STRONG_WAIT';
+                    overlayText.innerText = "PUSH";
+                    isLocked = false;
+                } else {
+                    reset();
+                }
+            }, 2000);
+        } else {
+            // ハズレ目：必ずバラけさせる
+            let n1 = Math.floor(Math.random() * 9) + 1;
+            let n2 = (n1 % 9) + 1;
+            let n3 = (n2 % 9) + 1;
+            reels[0].innerText = n1; reels[1].innerText = n2; reels[2].innerText = n3;
+            setTimeout(reset, 1000);
+        }
+    }
+
+    async function runStationLottery() {
+        isLocked = true;
+        overlayText.innerText = "";
+        screen.className = "";
+        
+        // iPadでも見えるように先に文字を入れてからflexにする
+        stationText.innerText = "新宿";
+        stationArea.style.display = "flex";
+        
+        const st = ["新宿", "池袋", "上野"];
+        let i = 0;
+        const roll = setInterval(() => {
+            stationText.innerText = st[i++ % st.length];
+        }, 80);
+
+        await new Promise(r => setTimeout(r, 2000));
+        clearInterval(roll);
+        stationText.innerText = st[Math.floor(Math.random() * st.length)];
+
+        await new Promise(r => setTimeout(r, 3000));
+        stationArea.style.display = "none";
+        reset();
+    }
+
+    function reset() {
+        isLocked = false;
+        gameState = 'IDLE';
+        overlayText.innerText = "";
+        reels.forEach(r => r.innerText = "-");
+        screen.className = "";
+        pushBtn.classList.remove('flash');
+    }
+</script>
+</body>
+</html>
